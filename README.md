@@ -1,6 +1,6 @@
 # phonopy_aims_born
 
-`aims_born.py` generates a Phonopy `BORN` file using finite-difference polarization calculations from FHI-aims. It has two stages: generate displaced primitive-cell geometries, run FHI-aims on those geometries, then collect the dielectric tensor and polarizations to calculate the Born effective charges (BECs).
+`aims_born.py` generates a Phonopy `BORN` file using finite-difference polarization calculations from FHI-aims. It has three stages: generate displaced primitive-cell geometries, run FHI-aims on those geometries, then collect the dielectric tensor and polarizations to calculate the Born effective charges (BECs). It handles stages 1 and 3, and you handle stage 2.
 
 ## Requirements
 
