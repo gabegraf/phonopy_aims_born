@@ -215,8 +215,7 @@ class DisplacementDataset:
 
             Z*_ij(atom) = (V / e) * dP_i / du_j
 
-        Each unique atom must have been displaced by +/-amplitude along
-        x, y, and z (6 rows in `displacements`), matching DEFAULT_DIRECTIONS.
+        Each unique atom must have been displaced by +/-amplitude along x, y, and z (6 rows in `displacements`), matching DEFAULT_DIRECTIONS.
         """
         if self.polarizations is None:
             raise ValueError(
@@ -269,7 +268,7 @@ class DisplacementDataset:
         bec = self.calculate_BEC()
 
         with open(path, "w") as f:
-            f.write("14.399652")
+            f.write("14.399652 ")
             f.write(" ".join(f"{x:.8f}" for x in self.dielectric_tensor.flatten()))
             f.write("\n")
             for atom in sorted(bec):
@@ -282,7 +281,7 @@ def main() -> None:
 
     if args.create_displacements:
         structure = load_primitive_cell(args.phonopy_filename)
-        dataset = DisplacementDataset.from_structure(structure, amplitude=args.amplitude)
+        dataset = DisplacementDataset.from_phonopy(structure, amplitude=args.amplitude)
         dataset.to_yaml(args.nac_filename)
         print(f"Wrote {len(dataset)} displaced structures and {args.nac_filename}")
 
