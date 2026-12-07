@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import argparse
 from dataclasses import dataclass, field
+import re
 
 import numpy as np
 import yaml
@@ -132,7 +133,6 @@ class DisplacementDataset:
         """
         symmetry = Symmetry(structure)
         unique_atom_indices = symmetry.get_independent_atoms()
-
         write_aims(filename="geometry.in-dielectric", atoms=structure)
 
         records = []
@@ -181,18 +181,18 @@ class DisplacementDataset:
         displacements = np.array(records, dtype=DISPLACEMENT_DTYPE)
         return cls(volume=data["volume"], displacements=displacements)
 
+
     # ---- populating from FHI-aims output --------------------------------
 
     def add_polarizations_and_dielectric(
         self, dielectric_filename: str, polarization_filenames: list[str]
     ) -> None:
         try:
-            self.dielectric_tensor = np.array(
-                AimsStdout(stdout_file=dielectric_filename)
-                .results["final"]["dielectric_tensor"]
-            )
-        except Exception:
-            print("Warning: could not parse dielectric tensor. Skipping.")
+            self.dielectric_tensor = parse_dielectric_tensor(dielectric_filename)
+            if not type(self.dielectric_tensor) is np.ndarray or self.dielectric_tensor.shape != (3, 3):
+                raise ValueError("Dielectric tensor is not a 3x3 array.")
+        except Exception as e:
+            print(f"Warning: could not parse dielectric tensor. Skipping. Error: {e}")
 
         n_expected = len(self.displacements)
         n_received = len(polarization_filenames)
@@ -203,7 +203,8 @@ class DisplacementDataset:
 
         polarizations = np.empty((n_expected, 3), dtype=float)
         for i, path in enumerate(polarization_filenames):
-            polarizations[i] = AimsStdout(stdout_file=path).results["polarization"]
+            polarizations_dict = AimsStdout(stdout_file=path).results.get("polarization")
+            polarizations[i] = np.array(list(polarizations_dict.values()))
         self.polarizations = polarizations
 
     # ---- physics ---------------------------------------------------------
@@ -222,7 +223,8 @@ class DisplacementDataset:
                 "No polarizations loaded — call add_polarizations_and_dielectric first."
             )
 
-        ELEMENTARY_CHARGE = 1.602176634 * 10 ** -19 # C/m^2
+        ELEMENTARY_CHARGE = 1.602176634e-19 # C/m^2
+        ANSTROM_TO_METER = 1e-10 # m
 
         atoms = self.displacements["atom"]
         unique_atoms = np.unique(atoms)
@@ -250,7 +252,7 @@ class DisplacementDataset:
                 if not plus_mask.any() or not minus_mask.any():
                     continue  # this atom wasn't displaced along axis j
 
-                du = atom_disps[plus_mask, j][0] - atom_disps[minus_mask, j][0]
+                du = (atom_disps[plus_mask, j][0] - atom_disps[minus_mask, j][0]) * ANSTROM_TO_METER  # convert Angstrom to meters
                 dP = atom_pols[plus_mask][0] - atom_pols[minus_mask][0]  # (3,)
 
                 Z[:, j] = (self.volume / ELEMENTARY_CHARGE) * dP / du
@@ -262,18 +264,60 @@ class DisplacementDataset:
     def write_born_file(self, path: str = "BORN") -> None:
         """Write a phonopy-format BORN file: scale factor, dielectric
         tensor, then one Born effective charge tensor per atom."""
-        if self.dielectric_tensor is None:
-            raise ValueError("Dielectric tensor not set.")
+        #if self.dielectric_tensor is None:
+            #raise ValueError("Dielectric tensor not set.")
 
         bec = self.calculate_BEC()
 
         with open(path, "w") as f:
-            f.write("14.399652 ")
-            f.write(" ".join(f"{x:.8f}" for x in self.dielectric_tensor.flatten()))
-            f.write("\n")
+            f.write("14.399652\n")
+            if self.dielectric_tensor is None:
+                f.write("SKIPPED DIELECTRIC TENSOR\n")
+            else:
+                f.write(" ".join(f"{x:.8f}" for x in self.dielectric_tensor.flatten()))
+                f.write("\n")
             for atom in sorted(bec):
                 f.write(" ".join(f"{x:.8f}" for x in bec[atom].flatten()))
                 f.write("\n")
+
+def parse_dielectric_tensor(aims_out_file: str) -> np.ndarray:
+        """
+        Parse the dielectric tensor from an FHI-aims output file.
+
+        Parameters
+        ----------
+        aims_out_file : str
+            Path to the FHI-aims output file.
+
+        Returns
+        -------
+        np.ndarray
+            The dielectric tensor as a 3x3 numpy array.
+        """
+        with open(aims_out_file, 'r') as f:
+            content = f.read()
+
+        # Regular expression to find the dielectric tensor block
+        pattern = r"DFPT for dielectric_constant:--->  # PARSE DFPT_dielectric_tensor"
+        match = re.search(pattern, content)
+
+        # If the pattern is found, extract the following lines for the tensor
+        if match:
+            # Next three lines after the match contain the tensor values
+            start_index = match.end()
+            tensor_lines = content[start_index:].strip().splitlines()[:3]
+
+            # Extract the 3x3 tensor values
+            tensor_values = []
+            for line in tensor_lines:
+                values = [float(x) for x in line.split()]
+                tensor_values.append(values)
+
+            # Convert to numpy array and return
+            dielectric_tensor = np.array(tensor_values)
+            return dielectric_tensor
+        else:
+            raise ValueError("Dielectric tensor not found in the output file.")
 
 
 def main() -> None:
